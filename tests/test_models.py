@@ -8,6 +8,19 @@ import torch
 import voxelmorph as vxm
 
 
+def test_pairwise_hidden_activations():
+    """VxmPairwise uses LeakyReLU by default and forwards explicit overrides."""
+    for options, expected in [({}, torch.nn.LeakyReLU), ({"activations": "relu"}, torch.nn.ReLU)]:
+        model = vxm.nn.models.VxmPairwise(2, 1, 1, nb_features=[2], **options)
+        backbone = model.model
+        hidden = backbone.lowest_resolution_conv_block.activation0.activation
+        assert isinstance(hidden, expected)
+        if not options:
+            assert hidden.negative_slope == 0.01
+        assert isinstance(backbone.out_layer.activation0.activation, torch.nn.Identity)
+        assert isinstance(model.flow_layer.activation0.activation, torch.nn.Identity)
+
+
 @pytest.fixture(scope='module')
 def dummy_input_pair():
     """

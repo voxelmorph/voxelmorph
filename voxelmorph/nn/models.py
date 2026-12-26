@@ -32,7 +32,7 @@ class VxmPairwise(nn.Module):
         level of the UNet architecture. Default is `[16, 16, 16, 16, 16]`.
     activations : Union[List[str], str], optional
         Activation functions for the UNet layers. Can be a list of
-        activation functions or a single function. Default is `nn.ReLU`.
+        activation functions or a single function. Default is `nn.LeakyReLU`.
     final_activation : Union[str, nn.Module, None], optional
         The activation applied to the final output of the network. Default is `None`.
     flow_initializer : float, optional
@@ -63,7 +63,7 @@ class VxmPairwise(nn.Module):
         source_channels: int,
         target_channels: int,
         nb_features: Sequence[int] = (16, 16, 16, 16, 16),
-        activations: Union[List[Union[Callable, str]], Callable, str, None] = nn.ReLU,
+        activations: Union[List[Union[Callable, str]], Callable, str, None] = nn.LeakyReLU,
         final_activation: Union[str, nn.Module, None] = None,
         flow_initializer: float = 1e-5,
         integration_steps: int = 5,
@@ -87,7 +87,7 @@ class VxmPairwise(nn.Module):
             positive integers.
         activations : Union[List[str], str, Callable], optional
             Activation functions to use in each block. Can be a callable,
-            a string, or a list of strings/callables.
+            a string, or a list of strings/callables. Defaults to `nn.LeakyReLU`.
         integration_steps : int, optional
             Number of scaling and squaring steps for integrating the flow field.
             Default is 5.
