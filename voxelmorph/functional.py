@@ -490,6 +490,7 @@ def disp_to_coords(
     disp: torch.Tensor,
     meshgrid: Optional[torch.Tensor] = None,
     non_spatial_dims: Optional[Tuple[int, ...]] = None,
+    align_corners: bool = True,
 ) -> torch.Tensor:
     """
     Convert displacement field to normalized coordinates in [-1, 1] range for grid_sample.
@@ -507,6 +508,9 @@ def disp_to_coords(
         Indices of non-spatial dimensions preceding the ndim dimension:
         - None: tensor is (ndim, *spatial), unbatched
         - (0,): tensor is (B, ndim, *spatial), batched
+    align_corners : bool, default=True
+        If True, -1 and 1 are the centers of the first and last voxels. If False, they are the
+        outer edges of those voxels. Must match the value passed to `grid_sample`.
 
     Returns
     -------
@@ -531,6 +535,7 @@ def disp_to_coords(
         disp=disp,
         meshgrid=meshgrid,
         non_spatial_dims=non_spatial_dims,
+        align_corners=align_corners,
     )
 
 
