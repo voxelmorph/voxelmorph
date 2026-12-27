@@ -36,6 +36,7 @@ class SpatialTransformer(nn.Module):
         interpolation_mode: str = "linear",
         align_corners: bool = True,
         device: Optional[Union[str, torch.device]] = None,
+        padding_mode: str = "zeros",
     ):
         """
         Initialize `SpatialTransformer`.
@@ -48,11 +49,14 @@ class SpatialTransformer(nn.Module):
             Map the corner points of the moving image to the corner points of the warped image.
         device : str or torch.device or None, optional
             Deprecated. No longer used. Kept for backward compatibility.
+        padding_mode : str, default='zeros'
+            Values used outside the moving image. Options are: {'zeros', 'border', 'reflection'}
         """
         super().__init__()
 
         self.interpolation_mode = interpolation_mode
         self.align_corners = align_corners
+        self.padding_mode = padding_mode
 
     def forward(
         self,
@@ -90,13 +94,23 @@ class SpatialTransformer(nn.Module):
             f"dim mismatch: moving={moving_image.dim()}, field={deformation_field.dim()}"
         )
 
-        # Allocate or reallocate meshgrid if spatial shape changed
         spatial_shape = moving_image.shape[2:]
-        if not hasattr(self, 'meshgrid') or self.meshgrid.shape[1:] != spatial_shape:
+        assert deformation_field.shape[1] == len(spatial_shape), (
+            f"deformation_field must have {len(spatial_shape)} channels, "
+            f"got {deformation_field.shape}"
+        )
+
+        # Allocate or reallocate meshgrid if spatial shape or device changed. Always float32, since
+        # the dtype of the image (uint8, bfloat16...) may not represent all voxel indices.
+        if (
+            not hasattr(self, 'meshgrid')
+            or self.meshgrid.shape[1:] != spatial_shape
+            or self.meshgrid.device != moving_image.device
+        ):
             self.meshgrid = ne.volshape_to_ndgrid(
                 size=spatial_shape,
                 device=moving_image.device,
-                dtype=moving_image.dtype,
+                dtype=torch.float32,
                 stack=True
             )
 
@@ -107,7 +121,7 @@ class SpatialTransformer(nn.Module):
             isdisp=True,
             meshgrid=self.meshgrid,
             align_corners=self.align_corners,
-            padding_mode='zeros'
+            padding_mode=self.padding_mode
         )
 
 
@@ -151,7 +165,8 @@ class IntegrateVelocityField(nn.Module):
         steps: int = 1,
         interpolation_mode: str = "linear",
         align_corners: bool = True,
-        device: Optional[str] = None
+        device: Optional[str] = None,
+        padding_mode: str = "border",
     ):
         """
         Initialize `IntegrateVelocityField`
@@ -169,6 +184,9 @@ class IntegrateVelocityField(nn.Module):
             Map the corner points of the moving image to the corner points of the warped image.
         device : str or None, optional
             Deprecated. No longer used. Kept for backward compatibility.
+        padding_mode : str, default='border'
+            Values used outside the field. Options are: {'zeros', 'border', 'reflection'}. With
+            'zeros', the integrated displacement decays where the flow samples outside the field.
         """
 
         super().__init__()
@@ -181,7 +199,8 @@ class IntegrateVelocityField(nn.Module):
         # Make the transformer which will perform the warping operation
         self.transformer = SpatialTransformer(
             interpolation_mode=interpolation_mode,
-            align_corners=align_corners
+            align_corners=align_corners,
+            padding_mode=padding_mode,
         )
 
     def forward(self, velocity_field: torch.Tensor) -> torch.Tensor:

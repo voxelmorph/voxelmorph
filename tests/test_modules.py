@@ -261,10 +261,113 @@ def test_spatial_transformer_align_corners():
     transformer_false = vxm_modules.SpatialTransformer(align_corners=False, device="cpu")
     result_false = transformer_false(img, disp)
 
-    # Results should be different but both valid
+    # The displacement is in voxels, so the convention must not change where the image is sampled
     assert result_true.shape == img.shape
-    assert result_false.shape == img.shape
-    assert not torch.allclose(result_true, result_false, atol=1e-6)
+    assert torch.allclose(result_true, result_false, atol=1e-6)
+
+
+@pytest.mark.parametrize("shape", [(9, 12), (6, 7, 9)])
+@pytest.mark.parametrize("align_corners", [True, False])
+@pytest.mark.parametrize("padding_mode", ["zeros", "border"])
+def test_spatial_transformer_identity_and_shift(shape, align_corners, padding_mode):
+    """
+    Zero displacement returns the image and a one-voxel displacement shifts it along each axis.
+    """
+    ndim = len(shape)
+    img = torch.rand(2, 1, *shape)
+    transformer = vxm_modules.SpatialTransformer(
+        align_corners=align_corners, padding_mode=padding_mode
+    )
+    assert torch.allclose(transformer(img, torch.zeros(2, ndim, *shape)), img, atol=1e-5)
+
+    for axis in range(ndim):
+        disp = torch.zeros(2, ndim, *shape)
+        disp[:, axis] = 1
+        length = shape[axis] - 1
+        result = transformer(img, disp).narrow(axis + 2, 0, length)
+        assert torch.allclose(result, img.narrow(axis + 2, 1, length), atol=1e-5)
+
+
+def test_spatial_transformer_padding_mode():
+    """
+    Outside the image, 'zeros' samples zero and 'border' repeats the edge.
+    """
+    img = torch.ones(1, 1, 5, 5)
+    disp = torch.full((1, 2, 5, 5), 10.0)
+    assert torch.equal(vxm_modules.SpatialTransformer()(img, disp), torch.zeros_like(img))
+    border = vxm_modules.SpatialTransformer(padding_mode="border")
+    assert torch.allclose(border(img, disp), img)
+
+    # A constant velocity integrates to itself only if it is extended outside the field
+    velocity = torch.full((1, 2, 16, 16), 3.0)
+    integrator = vxm_modules.IntegrateVelocityField(steps=5)
+    assert torch.allclose(integrator(velocity), velocity, atol=1e-5)
+    integrator = vxm_modules.IntegrateVelocityField(steps=5, padding_mode="zeros")
+    assert not torch.allclose(integrator(velocity), velocity, atol=1e-1)
+
+
+@pytest.mark.parametrize("dtype", [torch.uint8, torch.int16, torch.bool, torch.bfloat16])
+def test_spatial_transformer_grid_ignores_image_dtype(dtype):
+    """
+    Voxel indices above 255 survive low-precision images, on the first call and on later ones.
+    """
+    shape = (300, 4)
+    disp = torch.zeros(1, 2, *shape)
+    labels = torch.randint(0, 2, (1, 1, *shape)).to(dtype)
+    img = torch.rand(1, 1, *shape)
+    transformer = vxm_modules.SpatialTransformer(interpolation_mode="nearest")
+
+    result = transformer(labels, disp)
+    assert result.dtype == dtype
+    assert torch.equal(result, labels)
+    assert torch.equal(transformer(img, disp), img)
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_half_precision_integration(dtype):
+    """
+    Half-precision integration keeps its dtype and stays close to the float32 result.
+    """
+    coarse = torch.randn(1, 2, 4, 4, generator=torch.Generator().manual_seed(0)) * 3
+    velocity = torch.nn.functional.interpolate(coarse, size=(200, 200), mode="bilinear")
+    integrator = vxm_modules.IntegrateVelocityField(steps=5)
+    expected = integrator(velocity)
+    result = integrator(velocity.to(dtype))
+    assert result.dtype == dtype
+    assert (result.float() - expected).abs().max() < 0.1
+
+
+def test_spatial_transformer_singleton_dimension():
+    """
+    A dimension of size one gives finite outputs and gradients.
+    """
+    img = torch.rand(1, 1, 1, 8)
+    disp = torch.zeros(1, 2, 1, 8, requires_grad=True)
+    result = vxm_modules.SpatialTransformer()(img, disp)
+    result.sum().backward()
+    assert torch.allclose(result, img, atol=1e-5)
+    assert disp.grad.isfinite().all()
+
+
+def test_spatial_transformer_rejects_wrong_channels():
+    """
+    A one-channel field must not be broadcast to all axes.
+    """
+    with pytest.raises(AssertionError):
+        vxm_modules.SpatialTransformer()(torch.rand(1, 1, 5, 5), torch.zeros(1, 1, 5, 5))
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
+def test_spatial_transformer_changes_device():
+    """
+    The same transformer can be called on CPU, then CUDA, then CPU.
+    """
+    transformer = vxm_modules.SpatialTransformer()
+    img = torch.rand(1, 1, 5, 6)
+    for device in ("cpu", "cuda", "cpu"):
+        result = transformer(img.to(device), torch.zeros(1, 2, 5, 6, device=device))
+        assert result.device.type == device
+        assert torch.allclose(result.cpu(), img, atol=1e-5)
 
 
 @pytest.mark.skip(reason="API mismatch between class and functional interfaces - needs fixing")

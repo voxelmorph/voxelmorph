@@ -6,15 +6,14 @@ written in PyTorch.
 # Core library imports
 import warnings
 from functools import partial
-from typing import Callable, List, Union, Sequence, Tuple, Literal, Optional
+from typing import Callable, List, Literal, Optional, Sequence, Tuple, Union
+
+import neurite as ne
 
 # Third-party imports
 import numpy as np
 import torch
 import torch.nn.functional as F
-import neurite as ne
-
-
 
 
 def _is_affine_shape(shape: Tuple[int, ...]) -> bool:
@@ -39,7 +38,7 @@ def _make_square_affine(mat: torch.Tensor) -> torch.Tensor:
     """
     Convert a compact affine matrix to square homogeneous form.
     """
-    assert _is_affine_shape(mat.shape), f'Invalid affine shape: {mat.shape}'
+    assert _is_affine_shape(mat.shape), f"Invalid affine shape: {mat.shape}"
 
     if mat.shape[-2] == mat.shape[-1]:
         return mat
@@ -66,30 +65,38 @@ def _angles_to_rotation_matrix(rotation: torch.Tensor, degrees: bool = True) -> 
 
     if n_angles == 1:
         c, s = torch.cos(rotation[0]), torch.sin(rotation[0])
-        return torch.stack([
-            torch.stack([c, -s]),
-            torch.stack([s, c]),
-        ])
+        return torch.stack(
+            [
+                torch.stack([c, -s]),
+                torch.stack([s, c]),
+            ]
+        )
 
     cx, sx = torch.cos(rotation[0]), torch.sin(rotation[0])
     cy, sy = torch.cos(rotation[1]), torch.sin(rotation[1])
     cz, sz = torch.cos(rotation[2]), torch.sin(rotation[2])
 
-    rx = torch.stack([
-        torch.stack([one, zero, zero]),
-        torch.stack([zero, cx, sx]),
-        torch.stack([zero, -sx, cx]),
-    ])
-    ry = torch.stack([
-        torch.stack([cy, zero, sy]),
-        torch.stack([zero, one, zero]),
-        torch.stack([-sy, zero, cy]),
-    ])
-    rz = torch.stack([
-        torch.stack([cz, sz, zero]),
-        torch.stack([-sz, cz, zero]),
-        torch.stack([zero, zero, one]),
-    ])
+    rx = torch.stack(
+        [
+            torch.stack([one, zero, zero]),
+            torch.stack([zero, cx, sx]),
+            torch.stack([zero, -sx, cx]),
+        ]
+    )
+    ry = torch.stack(
+        [
+            torch.stack([cy, zero, sy]),
+            torch.stack([zero, one, zero]),
+            torch.stack([-sy, zero, cy]),
+        ]
+    )
+    rz = torch.stack(
+        [
+            torch.stack([cz, sz, zero]),
+            torch.stack([-sz, cz, zero]),
+            torch.stack([zero, zero, one]),
+        ]
+    )
     return rx @ ry @ rz
 
 
@@ -105,24 +112,24 @@ def _params_to_affine(
     """
     Make an affine matrix from translation, rotation, scale, and shear parameters.
     """
-    assert ndim in (2, 3), f'affine transform must be 2D or 3D, got ndim {ndim}'
+    assert ndim in (2, 3), f"affine transform must be 2D or 3D, got ndim {ndim}"
     n_rotation_angles = 3 if ndim == 3 else 1
 
     translation = torch.zeros(ndim) if translation is None else torch.as_tensor(translation)
-    assert len(translation) == ndim, f'Translation must be of shape ({ndim},)'
+    assert len(translation) == ndim, f"Translation must be of shape ({ndim},)"
 
     rotation = torch.zeros(n_rotation_angles) if rotation is None else torch.as_tensor(rotation)
     rotation = torch.atleast_1d(rotation)
-    assert rotation.shape[0] == n_rotation_angles, f'Rotation must be shape ({n_rotation_angles},)'
+    assert rotation.shape[0] == n_rotation_angles, f"Rotation must be shape ({n_rotation_angles},)"
 
     scale = torch.ones(ndim) if scale is None else torch.as_tensor(scale)
     if scale.ndim == 0:
         scale = scale.repeat(ndim)
-    assert scale.shape[0] == ndim, f'scale must be of size {ndim}'
+    assert scale.shape[0] == ndim, f"scale must be of size {ndim}"
 
     shear = torch.zeros(n_rotation_angles) if shear is None else torch.as_tensor(shear)
     shear = torch.atleast_1d(shear)
-    assert shear.shape[0] == n_rotation_angles, f'shear must be of shape ({n_rotation_angles},)'
+    assert shear.shape[0] == n_rotation_angles, f"shear must be of shape ({n_rotation_angles},)"
 
     t_mat = torch.eye(ndim + 1, dtype=torch.float64)
     t_mat[:ndim, -1] = translation
@@ -202,9 +209,7 @@ def _affine_to_disp(
     grid = meshgrid
     if origin_at_center:
         center_offsets = [(s - 1) / 2 for s in spatial_shape]
-        center_offsets = torch.tensor(center_offsets, device=meshgrid.device).view(
-            -1, *[1] * ndim
-        )
+        center_offsets = torch.tensor(center_offsets, device=meshgrid.device).view(-1, *[1] * ndim)
         grid = meshgrid - center_offsets
 
     coords = grid.reshape(ndim, -1)
@@ -225,13 +230,13 @@ def _affine_to_disp(
 def spatial_transform(
     image: torch.Tensor,
     trf: Union[torch.Tensor, None],
-    method: Literal['nearest', 'linear'] = 'linear',
+    method: Literal["nearest", "linear"] = "linear",
     isdisp: bool = True,
     meshgrid: Union[torch.Tensor, None] = None,
     origin_at_center: bool = True,
     non_spatial_dims: Union[Tuple[int, ...], None] = (0, 1),
     align_corners: bool = True,
-    padding_mode: Literal['zeros', 'border', 'reflection'] = 'zeros'
+    padding_mode: Literal["zeros", "border", "reflection"] = "zeros",
 ) -> torch.Tensor:
     """
     Apply spatial transformation to image in (B, C, *spatial) format.
@@ -256,6 +261,11 @@ def spatial_transform(
         Pre-computed coordinate grid of shape (ndim, *spatial).
     origin_at_center : bool, default=True
         Place origin at image center for affine transformations.
+    align_corners : bool, default=True
+        Convention used to normalize the sampling coordinates. Displacements are in voxels under
+        either convention. If `isdisp=False`, it must match the one used to normalize `trf`.
+    padding_mode : {'zeros', 'border', 'reflection'}, default='zeros'
+        Padding mode for sampling outside the image.
 
     Returns
     -------
@@ -304,20 +314,25 @@ def spatial_transform(
     trf_has_batch_dim = trf.ndim > (num_spatial + 1)
     if isdisp:
         trf_non_spatial = (0,) if trf_has_batch_dim else None
-        trf = disp_to_coords(trf, meshgrid=meshgrid, non_spatial_dims=trf_non_spatial)
+        trf = disp_to_coords(
+            trf,
+            meshgrid=meshgrid,
+            non_spatial_dims=trf_non_spatial,
+            align_corners=align_corners,
+        )
 
     ndim_dim = 1 if trf_has_batch_dim else 0
     trf = trf.movedim(ndim_dim, -1).flip(-1)
 
     mode = method
-    if mode == 'linear':
+    if mode == "linear":
         mode = ne.utils.infer_linear_interpolation_mode(num_spatial)
-    if mode == 'trilinear':
-        mode = 'bilinear'
+    if mode == "trilinear":
+        mode = "bilinear"
 
     original_dtype = None
     if not torch.is_floating_point(image):
-        if mode == 'nearest':
+        if mode == "nearest":
             original_dtype = image.dtype
         image = image.type(torch.float32)
 
@@ -329,8 +344,18 @@ def spatial_transform(
     if not trf_has_batch_dim:
         trf = trf.unsqueeze(0)
 
+    # `grid_sample` needs matching dtypes. Sample in the wider one, so that coordinates are never
+    # rounded to the image precision, then restore the image dtype unless autocast is managing it.
+    sample_dtype = torch.promote_types(image.dtype, trf.dtype)
+    if sample_dtype != image.dtype and not torch.is_autocast_enabled(image.device.type):
+        original_dtype = original_dtype or image.dtype
+
     transformed = F.grid_sample(
-        image, trf, align_corners=align_corners, mode=mode, padding_mode=padding_mode
+        image.to(sample_dtype),
+        trf.to(sample_dtype),
+        align_corners=align_corners,
+        mode=mode,
+        padding_mode=padding_mode,
     )
 
     for _ in range(dims_added):
@@ -343,7 +368,8 @@ def spatial_transform(
 def disp_to_coords(
     disp: torch.Tensor,
     meshgrid: Union[torch.Tensor, None] = None,
-    non_spatial_dims: Union[Tuple[int, ...], None] = (0,)
+    non_spatial_dims: Union[Tuple[int, ...], None] = (0,),
+    align_corners: bool = True,
 ) -> torch.Tensor:
     """
     Convert displacement field to normalized coordinates for (B, ndim, *spatial) format.
@@ -357,6 +383,9 @@ def disp_to_coords(
     meshgrid : torch.Tensor or None, default=None
         Pre-computed coordinate grid of shape (ndim, *spatial). If None, computed
         from displacement field spatial shape.
+    align_corners : bool, default=True
+        If True, -1 and 1 are the centers of the first and last voxels. If False, they are the
+        outer edges of those voxels. Must match the value passed to `grid_sample`.
 
     Returns
     -------
@@ -389,22 +418,24 @@ def disp_to_coords(
         meshgrid = ne.volshape_to_ndgrid(
             size=spatial_shape,
             device=disp.device,
-            dtype=disp.dtype,
+            dtype=torch.promote_types(disp.dtype, torch.float32),
             stack=True,
         )
 
     coords = meshgrid + disp
-    sizes = torch.tensor(spatial_shape, device=disp.device, dtype=disp.dtype)
-    scales = 2.0 / (sizes - 1).clamp(min=1)
+    sizes = torch.tensor(spatial_shape, device=disp.device, dtype=coords.dtype)
     broadcast_shape = ((1,) if has_batch else ()) + (len(spatial_shape),) + (1,) * num_spatial
-    scales = scales.view(broadcast_shape)
+    sizes = sizes.view(broadcast_shape)
+    if not align_corners:
+        return (2.0 * coords + 1.0) / sizes - 1.0
+    scales = 2.0 / (sizes - 1).clamp(min=1)
     return coords * scales - 1.0
 
 
 def coords_to_disp(
     coords: torch.Tensor,
     meshgrid: Union[torch.Tensor, None] = None,
-    non_spatial_dims: Union[Tuple[int, ...], None] = (0,)
+    non_spatial_dims: Union[Tuple[int, ...], None] = (0,),
 ) -> torch.Tensor:
     """
     Convert normalized coordinates to displacement field for (B, ndim, *spatial) format.
@@ -432,9 +463,9 @@ def coords_to_disp(
         Always raised by the current implementation.
     """
     raise NotImplementedError(
-        'coords_to_disp is not yet implemented. '
-        'The inverse operations from disp_to_coords need to be applied: '
-        'Contact andrew if you need this... or implement it :)'
+        "coords_to_disp is not yet implemented. "
+        "The inverse operations from disp_to_coords need to be applied: "
+        "Contact andrew if you need this... or implement it :)"
     )
 
 
@@ -544,7 +575,7 @@ def integrate_vec(
             meshgrid = ne.volshape_to_ndgrid(
                 size=spatial_shape,
                 device=vec.device,
-                dtype=vec.dtype,
+                dtype=torch.promote_types(vec.dtype, torch.float32),
                 stack=True,
             )
         transformer = partial(
@@ -553,7 +584,7 @@ def integrate_vec(
             non_spatial_dims=st_non_spatial_dims,
         )
 
-    disp = vec / (2 ** steps) if scale is None else vec * scale
+    disp = vec / (2**steps) if scale is None else vec * scale
     for _ in range(steps):
         disp = disp + transformer(disp, disp)
     return disp
@@ -561,9 +592,9 @@ def integrate_vec(
 
 def compose(
     transforms: Sequence[torch.Tensor],
-    interpolation_mode: str = 'linear',
+    interpolation_mode: str = "linear",
     origin_at_center: bool = True,
-    shape: Union[Sequence[int], None] = None
+    shape: Union[Sequence[int], None] = None,
 ) -> torch.Tensor:
     """
     Compose transforms for (B, ndim, *spatial) format displacement fields.
@@ -610,7 +641,7 @@ def compose(
     >>> composed.shape
     torch.Size([2, 2, 64, 64])
     """
-    assert len(transforms) > 0, 'Cannot compose empty list of transforms'
+    assert len(transforms) > 0, "Cannot compose empty list of transforms"
 
     if len(transforms) == 1:
         return transforms[0]
@@ -660,14 +691,14 @@ def compose(
 
 def random_disp(
     shape: Sequence[int],
-    scales: Union[float, int, List[float]] = 10,
+    scales: Union[float, List[float]] = 10,
     magnitude: float = 10,
     integrations: int = 0,
     voxsize: float = 1,
     meshgrid: Union[torch.Tensor, None] = None,
     non_spatial_dims: Union[Sequence[int], None] = (0, 1),
     device: Union[torch.device, None] = None,
-    fractal_mode: Literal['blur', 'upsample'] = 'upsample'
+    fractal_mode: Literal["blur", "upsample"] = "upsample",
 ) -> torch.Tensor:
     """
     Generate random displacement field for images in (B, C, *spatial) format.
@@ -773,10 +804,10 @@ def random_transform(
     warp_integrations: int = 5,
     warp_scales_range: Sequence[float] = (10, 20),
     warp_magnitude_range: Sequence[float] = (1, 2),
-    voxsize: Union[float, int] = 1,
+    voxsize: float = 1,
     non_spatial_dims: Union[Sequence[int], None] = (0, 1),
     device: Union[torch.device, None] = None,
-    fractal_mode: Literal['blur', 'upsample'] = 'upsample',
+    fractal_mode: Literal["blur", "upsample"] = "upsample",
     sampling: bool = True,
 ) -> torch.Tensor:
     """
